@@ -1,0 +1,7 @@
+bin/
+obj/
+out/
+release.zip
+version.txt
+outputs.json
+whatif.*

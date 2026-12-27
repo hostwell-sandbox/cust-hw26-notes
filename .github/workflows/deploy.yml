@@ -1,0 +1,124 @@
+# App 2 deployment with a SAFE RELEASE through the staging slot:
+#   build            -> test, publish, stamp version.txt with the commit SHA, upload artifact
+#   deploy-staging   -> env 'staging': zip deploy to the STAGING SLOT, smoke test staging (incl. DB)
+#   swap-production  -> env 'production': swap staging <-> production, smoke test production,
+#                       and if that fails SWAP BACK automatically (old version returns in ~1 min)
+# The gate before production is branch protection on main (a second person approves the PR).
+name: deploy
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'global.json', '.github/workflows/deploy.yml']
+  workflow_dispatch:
+    inputs:
+      break_smoke_test:
+        description: 'DRILL: make the production smoke test fail to prove auto swap-back'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
+env:
+  APP: ${{ vars.WEBAPP_NAME }}
+  RG: ${{ vars.AZURE_RG }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet test tests/Notes.Tests -c Release
+      - name: Publish
+        run: |
+          echo "${GITHUB_SHA::7}" > src/Notes.Api/version.txt
+          dotnet publish src/Notes.Api -c Release -o out
+          (cd out && zip -qr ../release.zip .)
+          ls -l release.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release.zip
+          retention-days: 7
+
+  deploy-staging:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://${{ vars.WEBAPP_NAME }}-staging.azurewebsites.net
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}   # staging identity: can deploy to the slot only
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.APP }}
+          slot-name: staging
+          package: release.zip
+      - name: Smoke test staging (app, then database - allows time for a paused DB to resume)
+        run: |
+          url="https://${APP}-staging.azurewebsites.net"; want="${GITHUB_SHA::7}"
+          for i in $(seq 1 30); do
+            got=$(curl -fsS "$url/api/info" | jq -r .version || true)
+            echo "try $i: version=$got want=$want"; [ "$got" = "$want" ] && break; sleep 10
+          done
+          [ "$got" = "$want" ] || { echo "::error::staging is not serving $want"; exit 1; }
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "$url/health/db" || true)
+            echo "db try $i: $code"; [ "$code" = "200" ] && exit 0; sleep 10
+          done
+          echo "::error::staging cannot reach the database (did you run scripts/grant-db-access.sh?)"; exit 1
+
+  swap-production:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://${{ vars.WEBAPP_NAME }}.azurewebsites.net
+    steps:
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}   # production identity: Website Contributor on the site
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Record what is live now
+        run: |
+          before=$(curl -fsS "https://${APP}.azurewebsites.net/api/info" | jq -r .version || echo none)
+          echo "BEFORE=$before" >> "$GITHUB_ENV"; echo "Production before swap: $before"
+      - name: Swap staging -> production
+        id: swap
+        run: |
+          az webapp deployment slot swap -g "$RG" -n "$APP" --slot staging --target-slot production
+          echo "swapped=true" >> "$GITHUB_OUTPUT"
+      - name: Smoke test production
+        env:
+          BREAK: ${{ inputs.break_smoke_test }}
+        run: |
+          url="https://${APP}.azurewebsites.net"; want="${GITHUB_SHA::7}"
+          [ "$BREAK" = "true" ] && want="drill-$want"   # impossible version -> forces failure
+          for i in $(seq 1 18); do
+            got=$(curl -fsS "$url/api/info" | jq -r .version || true)
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health" || true)
+            echo "try $i: health=$code version=$got want=$want"
+            [ "$code" = "200" ] && [ "$got" = "$want" ] && { echo "### Live: $url $got (was $BEFORE)" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+            sleep 10
+          done
+          echo "::error::production smoke test failed"; exit 1
+      - name: AUTO SWAP-BACK (only if the smoke test failed after a swap)
+        if: failure() && steps.swap.outputs.swapped == 'true'
+        run: |
+          echo "::warning::Rolling back: swapping production and staging again"
+          az webapp deployment slot swap -g "$RG" -n "$APP" --slot staging --target-slot production
+          sleep 20
+          now=$(curl -fsS "https://${APP}.azurewebsites.net/api/info" | jq -r .version || echo unknown)
+          echo "### ROLLED BACK. Production is now $now (was $BEFORE before this run)" >> "$GITHUB_STEP_SUMMARY"

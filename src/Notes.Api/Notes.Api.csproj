@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Notes.Api</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Floating minor/patch version: always the newest 6.x at restore time. Pin exact versions for real customers. -->
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="version.txt" CopyToOutputDirectory="PreserveNewest" Condition="Exists('version.txt')" />
+  </ItemGroup>
+</Project>
