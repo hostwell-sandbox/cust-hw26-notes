@@ -11,6 +11,10 @@ permissions:
 concurrency:
   group: infra-${{ github.repository }}
   cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+
 jobs:
   deploy-infra:
     runs-on: ubuntu-latest
