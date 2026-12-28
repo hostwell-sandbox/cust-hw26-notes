@@ -2,7 +2,7 @@
   "moduleAliases": {
     "br": {
       "kit": {
-        "registry": "__ACR_LOGIN_SERVER__",
+        "registry": "acrplathw26v7avdbvbzjmk4.azurecr.io",
         "modulePath": "bicep/modules"
       }
     }
