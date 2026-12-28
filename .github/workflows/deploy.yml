@@ -106,7 +106,7 @@ jobs:
         run: |
           url="https://${APP}.azurewebsites.net"; want="${GITHUB_SHA::7}"
           [ "$BREAK" = "true" ] && want="drill-$want"   # impossible version -> forces failure
-          for i in $(seq 1 18); do
+          for i in $(seq 1 6); do
             got=$(curl -fsS "$url/api/info" | jq -r .version || true)
             code=$(curl -s -o /dev/null -w '%{http_code}' "$url/health" || true)
             echo "try $i: health=$code version=$got want=$want"
