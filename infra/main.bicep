@@ -185,6 +185,7 @@ module budget 'br/kit:rg-budget:v0.1.0' = {
   params: {
     name: base
     amount: budgetAmount
+    startDate: '2026-12-01'
     emails: [
       alertEmail
     ]
