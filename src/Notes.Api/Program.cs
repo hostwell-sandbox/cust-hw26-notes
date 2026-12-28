@@ -61,7 +61,7 @@ app.MapGet("/", () => Results.Content("""
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}
 li{margin:.3rem 0}small{color:#666}</style></head><body>
-<h1>Notes - version A</h1><p id="info"></p>
+<h1>Notes - version B</h1><p id="info"></p>
 <form id="f"><input id="t" maxlength="500" required placeholder="Write a note" style="width:70%">
 <button>Add</button></form><ul id="list"></ul>
 <script>
